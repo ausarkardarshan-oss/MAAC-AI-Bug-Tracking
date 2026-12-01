@@ -1,0 +1,15 @@
+{
+  "name": "maac-ai-bug-tracking",
+  "version": "1.0.0",
+  "description": "All-in-One AI Bug Tracking, QA Management & Software Development SaaS",
+  "private": true,
+  "scripts": {
+    "start": "cmd /c start-dev.bat",
+    "dev": "cmd /c start-dev.bat",
+    "server": "cd bug-tracking-saas/server && node server.js",
+    "client": "cd bug-tracking-saas/client && npm run dev",
+    "build": "cd bug-tracking-saas/client && npm run build",
+    "test": "cd bug-tracking-saas/server && npm test"
+  }
+}
+

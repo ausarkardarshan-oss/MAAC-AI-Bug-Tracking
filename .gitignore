@@ -1,0 +1,29 @@
+# Dependencies
+node_modules/
+.pnp
+.pnp.js
+
+# Environment Variables & Secrets (keep .env.example templates)
+.env
+.env.*
+!.env.example
+
+# Build & Coverage Outputs
+dist/
+build/
+coverage/
+
+# Backups, Logs & Runtime Uploads/Artifacts
+_backups/
+uploads/
+**/uploads/
+**/storage/
+logs/
+*.log
+allure-report/
+allure-results/
+tmp/
+
+# OS & Editor Files
+.DS_Store
+Thumbs.db
