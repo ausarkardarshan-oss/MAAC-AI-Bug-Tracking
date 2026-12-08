@@ -611,4 +611,31 @@ describe('API & End-to-End Native Newman Execution with Encrypted Environment', 
     const freshJob = await TestingJob.findById(job._id).lean();
     expect((freshJob.executionLog || []).some((l) => /OWASP ZAP/i.test(l.message))).toBe(true);
   });
+
+  it('restores aiPageLimit and recalculates executionTimeout on full Run again after a rerun job', async () => {
+    const rerunPrev = await TestingJob.create({
+      organization: org._id,
+      project: project._id,
+      createdBy: user._id,
+      jobType: 'website_url',
+      targetUrl: `${baseUrl}/api/health`,
+      targetEnvironment: 'testing',
+      authorization: { confirmed: true, confirmedBy: user._id, confirmedAt: new Date() },
+      config: {
+        mode: 'rerun',
+        maxPages: 1,
+        scope: ['page', 'elements', 'ai_scenarios'],
+        aiPageLimit: 0,
+        tools: ['k6', 'zap_baseline'],
+      },
+      executionTimeout: 195,
+      status: 'timeout',
+    });
+
+    const res = await auth(request(app).post(`/api/v1/lab/jobs/${rerunPrev._id}/rerun`)).send({ onlyFailed: false });
+    expect(res.status).toBe(202);
+    expect(res.body.data.job.config.mode).toBe('crawl');
+    expect(res.body.data.job.config.aiPageLimit).toBe(5);
+    expect(res.body.data.job.executionTimeout).toBeGreaterThan(195);
+  });
 });

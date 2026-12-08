@@ -101,7 +101,7 @@ export default function LabDashboardPage() {
             Some optional capabilities are off on the worker:
             {!caps.playwright && ' Playwright (browser testing disabled);'}
             {!caps.ai?.configured && ' Gemini (set GEMINI_API_KEY: rule-based tests still run);'}
-            {!caps.docker && ' Docker (ZIP sandbox, k6, ZAP, Newman unavailable);'}
+            {!caps.docker && ' Docker (ZIP sandbox disabled; k6/ZAP/Newman use Native fallback if installed);'}
             {!caps.smtp && ' SMTP (email reports are recorded as skipped).'}
           </span>
         </div>

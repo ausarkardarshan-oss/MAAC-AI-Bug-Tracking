@@ -28,6 +28,10 @@ const { TestCase, TestResult } = require('../../models/Testing');
 
 // One AI step (including the provider's own retries) may not hold a page longer than this.
 const AI_STEP_CAP_MS = (parseInt(process.env.LAB_AI_STEP_TIMEOUT_SEC, 10) || 90) * 1000;
+// After Gemini is unavailable, skip AI for this long, then try again (LAB_AI_COOLDOWN_SEC).
+const AI_COOLDOWN_MS = (parseInt(process.env.LAB_AI_COOLDOWN_SEC, 10) || 60) * 1000;
+// Outages tolerated in one job before AI is switched off for the rest of it (LAB_AI_MAX_PAUSES).
+const AI_MAX_TRIPS = parseInt(process.env.LAB_AI_MAX_PAUSES, 10) || 3;
 // Errors meaning "Gemini is overloaded / out of quota / unreachable": retrying on the next page won't help.
 const isAiUnavailable = (e) => {
   const s = `${e?.code || ''} ${e?.status || ''} ${e?.message || ''}`;
@@ -116,14 +120,23 @@ const runWebsiteJobInner = async (job, ctx, holder, opts) => {
     testCasesGenerated: 0, testCasesExecuted: 0, screenshots: 0, linkChecks: 0,
   };
   const aiUsage = { requests: 0, failures: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-  const aiState = { configured: ai.isConfigured(), enabled: cfg.scope.has('ai_scenarios'), errors: [], pagesWithAi: 0, paused: false };
-  // Circuit breaker: once Gemini is unavailable, stop calling it for the rest of this job so the
-  // rule-based tests finish quickly instead of waiting minutes per page on a struggling AI.
+  const aiState = { configured: ai.isConfigured(), enabled: cfg.scope.has('ai_scenarios'), errors: [], pagesWithAi: 0, paused: false, pausedUntil: 0, trips: 0, skippedPages: 0 };
+  // Circuit breaker with cool-down: when Gemini (every model in the fallback chain) is unavailable, skip AI for
+  // AI_COOLDOWN_MS so rule-based tests keep moving, then try again on a later page. Demand spikes are usually
+  // short. AI stops for the rest of the job only after AI_MAX_TRIPS outages, or at once for auth/key errors.
   const pauseAi = async (e) => {
-    if (aiState.paused) return;
-    aiState.paused = true;
-    await ctx.log('warn', `Gemini is unavailable right now (${firstLine(e).slice(0, 120)}). AI steps are skipped for the rest of this job; rule-based tests continue.`);
+    aiState.trips++;
+    const auth = /AI_AUTH_FAILED|\b(401|403)\b|API key/i.test(`${e?.code || ''} ${e?.message || ''}`);
+    if (auth || aiState.trips >= AI_MAX_TRIPS) {
+      if (aiState.paused) return;
+      aiState.paused = true;
+      await ctx.log('warn', `Gemini is unavailable (${firstLine(e).slice(0, 140)}). ${auth ? 'The API key was rejected' : `This was outage ${aiState.trips} in this run`}, so AI steps are skipped for the rest of this job; rule-based tests continue.`);
+      return;
+    }
+    aiState.pausedUntil = Date.now() + AI_COOLDOWN_MS;
+    await ctx.log('warn', `Gemini is busy right now (${firstLine(e).slice(0, 140)}). Pausing AI for ${Math.round(AI_COOLDOWN_MS / 1000)}s, then retrying on a later page; rule-based tests continue.`);
   };
+  const aiAvailable = () => !aiState.paused && Date.now() >= aiState.pausedUntil;
   const linkCache = new Map(); // url -> {status, ok, error}
   const pageStatusByUrl = new Map();
   let securityChecked = false;
@@ -331,8 +344,11 @@ const runWebsiteJobInner = async (job, ctx, holder, opts) => {
     const pct = 10 + Math.round((stats.pagesTested / cfg.maxPages) * 70);
     await ctx.progress({ phase: 'executing', percent: pct, currentPage: item.url, pagesDiscovered: stats.pagesDiscovered, pagesTested: stats.pagesTested });
     await ctx.setStatus('running', `Testing page ${stats.pagesTested + 1}/${Math.min(cfg.maxPages, stats.pagesDiscovered)}: ${item.url}`);
+    const pageStarted = Date.now();
+    await ctx.log('info', `Testing page ${stats.pagesTested + 1}/${Math.min(cfg.maxPages, stats.pagesDiscovered)}: ${item.url} (${Math.round(ctx.remainingMs() / 1000)}s of the time limit left)`);
     try {
       await testPage(item);
+      await ctx.log('info', `Finished ${item.url} in ${Math.round((Date.now() - pageStarted) / 1000)}s`);
     } catch (e) {
       if (e && e.reason) throw e; // JobStopped → bubble up (partial results already saved)
       if (ctx.stopReason) await ctx.checkpoint(); // browser was closed by an abort → stop, don't log a page error
@@ -500,8 +516,14 @@ const runWebsiteJobInner = async (job, ctx, holder, opts) => {
 
       // AI scenarios from the real inventory
       if (aiState.enabled && aiState.configured && !aiState.paused && aiState.pagesWithAi < cfg.aiPageLimit && cfg.mode === 'crawl') {
-        aiState.pagesWithAi++;
-        await aiScenarios(pageDoc, inv, item.url, record);
+        if (!aiAvailable()) {
+          aiState.skippedPages++;
+          await ctx.log('info', `AI scenarios skipped for ${item.url}: Gemini is cooling down for ${Math.ceil((aiState.pausedUntil - Date.now()) / 1000)}s more`);
+        } else {
+          aiState.pagesWithAi++;
+          // An outage does not use up the "pages sent to Gemini" budget, so a later page can still get AI scenarios.
+          if ((await aiScenarios(pageDoc, inv, item.url, record)) === false) aiState.pagesWithAi--;
+        }
       }
 
       await finishPage(pageDoc, {
@@ -922,8 +944,8 @@ const runWebsiteJobInner = async (job, ctx, holder, opts) => {
       if (e && e.reason) throw e; // JobStopped (cancel / time limit) → end the job normally
       aiState.errors.push(firstLine(e));
       await ctx.log('warn', `AI scenario generation failed for ${pageUrl}: ${firstLine(e)}`);
-      if (isAiUnavailable(e)) await pauseAi(e);
-      return;
+      if (isAiUnavailable(e)) { await pauseAi(e); return false; }
+      return true;
     }
     await ctx.log('info', `Gemini proposed ${gen.scenarios.length} scenario(s) for ${pageDoc.path}${gen.rejected ? ` (${gen.rejected} rejected by validation)` : ''}`);
     for (const sc of gen.scenarios) {
@@ -993,7 +1015,15 @@ const runWebsiteJobInner = async (job, ctx, holder, opts) => {
   // ─── 6. AI analysis of real failures + summary ─────────────────────────────
   await ctx.progress({ phase: 'analyzing', currentPage: '' });
   await ctx.setStatus('analyzing', 'Analysing results…');
-  if (aiState.configured && aiState.enabled && !aiState.paused) {
+  // Failure analysis runs once at the end: if Gemini is only cooling down and the time limit allows, wait for it.
+  if (aiState.configured && aiState.enabled && !aiState.paused && !aiAvailable()) {
+    const waitMs = aiState.pausedUntil - Date.now();
+    if (ctx.remainingMs() > waitMs + AI_STEP_CAP_MS + 30000) {
+      await ctx.log('info', `Waiting ${Math.ceil(waitMs / 1000)}s for Gemini before AI failure analysis`);
+      await ctx.race(new Promise((r) => setTimeout(r, waitMs)), waitMs + 1000).catch((e) => { if (e && e.reason) throw e; });
+    }
+  }
+  if (aiState.configured && aiState.enabled && aiAvailable()) {
     const failed = await TestingCheck.find({ job: ctx.jobId, status: { $in: ['failed', 'warning'] }, severity: { $in: ['critical', 'high', 'medium'] } })
       .sort({ severity: 1, createdAt: 1 }).limit(20).lean();
     for (let i = 0; i < failed.length; i += 10) {
@@ -1010,7 +1040,7 @@ const runWebsiteJobInner = async (job, ctx, holder, opts) => {
         if (e && e.reason) throw e;
         aiState.errors.push(firstLine(e));
         await ctx.log('warn', `AI failure analysis failed: ${firstLine(e)}`);
-        if (isAiUnavailable(e)) { await pauseAi(e); break; }
+        if (isAiUnavailable(e)) { await pauseAi(e); if (!aiAvailable()) break; }
       }
     }
   }

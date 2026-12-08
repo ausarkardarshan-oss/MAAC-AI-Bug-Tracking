@@ -13,6 +13,7 @@ import { rerunJob } from '../../services/labApi'
 import { useAuth } from '../../context/AuthContext'
 import Badge from '../../components/common/Badge'
 import Avatar from '../../components/common/Avatar'
+import AIFixAssistant from '../../components/issues/AIFixAssistant'
 
 export default function IssueDetailPage() {
   const { id } = useParams()
@@ -265,6 +266,9 @@ export default function IssueDetailPage() {
               </div>
             )}
           </div>
+
+          {/* AI Fix Assistant (bugs and security issues) */}
+          <AIFixAssistant issueId={issue._id} issueType={issue.type} />
 
           {/* Tabs: Comments, History, Attachments */}
           <div className="bg-white dark:bg-slate-800 rounded-xl border border-slate-200 dark:border-slate-700 overflow-hidden">

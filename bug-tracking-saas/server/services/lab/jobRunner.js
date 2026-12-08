@@ -94,7 +94,7 @@ const withTimeout = (promise, ms, label) => {
  * @param {object} claimed  claimed TestingJob doc
  * @param {{emit: Function}} opts  emit(event, payload) relays to Socket.IO (via IPC in fork mode)
  */
-const runJob = async (claimed, { emit = () => {} } = {}) => {
+const runJob = async (claimed, { emit = () => { } } = {}) => {
   const job = await TestingJob.findById(claimed._id).select('+testCredentials.password');
   const ctx = createJobContext(job, { emit });
   const hb = setInterval(() => heartbeat(job._id), HEARTBEAT_MS);
@@ -122,7 +122,7 @@ const runJob = async (claimed, { emit = () => {} } = {}) => {
     } else {
       logger.error(`Lab job ${job._id} failed: ${err?.message}`, { stack: err?.stack });
       final = { status: 'failed', message: ctx.scrub(err?.message || 'Unknown error').slice(0, 900) };
-      await TestingJob.updateOne({ _id: job._id }, { $set: { errorLog: ctx.scrub(`${err?.message}\n${err?.stack || ''}`).slice(0, 10000) } }).catch(() => {});
+      await TestingJob.updateOne({ _id: job._id }, { $set: { errorLog: ctx.scrub(`${err?.message}\n${err?.stack || ''}`).slice(0, 10000) } }).catch(() => { });
     }
     await ctx.log(final.status === 'failed' ? 'error' : 'warn', final.message);
   } finally {
@@ -150,7 +150,9 @@ const runJob = async (claimed, { emit = () => {} } = {}) => {
   let aiSummary;
   let aiMessage;
   const aiUsage = engineResult.aiUsage || { requests: 0, failures: 0, inputTokens: 0, outputTokens: 0, totalTokens: 0 };
-  const aiEnabled = engineResult.aiState ? engineResult.aiState.enabled : job.jobType === 'zip_upload';
+  const aiEnabled = engineResult.aiState
+    ? engineResult.aiState.enabled
+    : (job.jobType === 'zip_upload' || (job.config?.scope || []).includes('ai_scenarios'));
   if (!ai.isConfigured()) {
     aiStatus = 'not_configured';
     aiMessage = 'GEMINI_API_KEY is not set — rule-based testing only. No AI-generated tests or explanations.';
@@ -202,7 +204,7 @@ const runJob = async (claimed, { emit = () => {} } = {}) => {
         failedCases: totals.failedTests, blockedCases: totals.blockedTests, skippedCases: totals.skippedTests + totals.needsReview,
         notes: `Automated Testing Lab job ${job._id} — ${statusMessage}`.slice(0, 5000),
       },
-    }).catch(() => {});
+    }).catch(() => { });
   }
 
   const label = job.testingProjectName || job.websiteName || job.targetUrl || job.projectDisplayName || job.zipFileName;

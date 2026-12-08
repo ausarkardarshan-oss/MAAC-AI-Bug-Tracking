@@ -301,6 +301,11 @@ exports.updateIssue = async (req, res) => {
     }
 
     emitToIssue(issue._id.toString(), 'issue:updated', { issueId: issue._id, changes });
+
+    // Regenerate an existing AI fix prompt when bug details it depends on changed (background, best effort)
+    require('../services/lab/bugFixPromptService')
+      .onIssueUpdated(orgId, issue._id, changes.map((c) => c.field), req.userId)
+      .catch(() => {});
   }
 
   const populated = await Issue.findById(issue._id)

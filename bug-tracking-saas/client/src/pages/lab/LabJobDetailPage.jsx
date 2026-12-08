@@ -329,7 +329,7 @@ export default function LabJobDetailPage() {
       )}
       {tab === 'coverage' && <JobCoverage jobId={jobId} canReview={can('review')} live={active} />}
       {tab === 'findings' && <JobFindings jobId={jobId} live={active} initialCategory={search.get('category') || ''} initialStatus={search.get('category') ? '' : undefined} />}
-      {tab === 'cases' && <JobTestCases jobId={jobId} canRun={can('run')} canReview={can('review')} />}
+      {tab === 'cases' && <JobTestCases jobId={jobId} job={job} canRun={can('run')} canReview={can('review')} />}
       {tab === 'bugs' && <JobBugs job={job} canBugs={can('bugs')} canAssign={can('assign')} />}
       {tab === 'report' && <JobReport job={job} canReport={can('report')} />}
       {tab === 'allure' && <JobAllure jobId={jobId} jobActive={active} />}

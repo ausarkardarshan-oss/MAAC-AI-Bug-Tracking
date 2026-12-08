@@ -1,6 +1,8 @@
 const express = require('express');
 const router = express.Router();
 const issueController = require('../controllers/issueController');
+const fixPrompt = require('../controllers/bugFixPromptController');
+const { fixPromptLimiter } = require('../middleware/labPermissions');
 const { authenticate, requireOrgAccess } = require('../middleware/auth');
 const upload = require('../middleware/upload');
 require('express-async-errors');
@@ -28,6 +30,11 @@ router.post('/:id/watchers', issueController.addWatcher);
 router.delete('/:id/watchers', issueController.removeWatcher);
 
 router.post('/:id/links', issueController.linkIssue);
+
+// AI Fix Assistant (developer-ready bug fix prompt)
+router.get('/:id/fix-prompt', fixPrompt.getFixPrompt);
+router.post('/:id/fix-prompt', fixPromptLimiter, fixPrompt.generateFixPrompt);
+router.patch('/:id/fix-prompt', fixPrompt.updateFixPrompt);
 
 module.exports = router;
 

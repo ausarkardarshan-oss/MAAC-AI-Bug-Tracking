@@ -42,7 +42,7 @@ const kick = (req) => { try { req.app.locals.kickLabWorker?.(); } catch { /* ign
 const audit = (req, type, aggregateId, metadata = {}) => AuditEvent.create({
   eventId: uuidv4(), organization: req.orgId, actor: req.userId, actorRole: req.orgRole, type, aggregateType: 'TestingJob',
   aggregateId: String(aggregateId), action: type.split('.').pop(), metadata, ipAddress: req.ip, requestId: req.id,
-}).catch(() => {});
+}).catch(() => { });
 
 const loadProject = async (req, projectId) => {
   if (!isId(projectId)) throw new AppError('Project is required', 400, 'VALIDATION_ERROR');
@@ -208,7 +208,7 @@ exports.uploadZipTest = [
     return next(err);
   }),
   async (req, res) => {
-    const removeUpload = () => { if (req.file?.path) fs.promises.unlink(req.file.path).catch(() => {}); };
+    const removeUpload = () => { if (req.file?.path) fs.promises.unlink(req.file.path).catch(() => { }); };
     try {
       if (!req.file) throw new AppError('ZIP file is required', 400, 'MISSING_FILE');
       const project = await loadProject(req, req.body.project);
@@ -379,12 +379,23 @@ exports.updateTestCase = async (req, res) => {
 const followUpJob = async (req, src, config) => {
   const full = await TestingJob.findById(src._id).select('+testCredentials.password').lean();
   await validateUrl(full.targetUrl);
+  const mergedConfig = { ...(full.config || {}), ...config };
+  const estimated = require('../services/lab/timeEstimate').estimateTimeoutSec({
+    maxPages: mergedConfig.maxPages,
+    scope: mergedConfig.scope,
+    viewports: mergedConfig.viewports,
+    aiPageLimit: mergedConfig.aiPageLimit,
+    maxElementTestsPerPage: mergedConfig.maxElementTestsPerPage,
+    tools: mergedConfig.tools,
+    performance: mergedConfig.performance,
+    aiConfigured: ai.isConfigured(),
+  });
   return TestingJob.create({
     organization: req.orgId, project: full.project, createdBy: req.userId, jobType: 'website_url', parentJob: full._id,
     targetUrl: full.targetUrl, websiteName: full.websiteName, testingProjectName: full.testingProjectName, targetEnvironment: full.targetEnvironment,
     browser: full.browser, testingTypes: full.testingTypes, testPlan: full.testPlan, testCredentials: full.testCredentials,
-    config: { ...(full.config || {}), ...config }, authorization: { confirmed: true, confirmedBy: req.userId, confirmedAt: new Date() },
-    executionTimeout: full.executionTimeout, aiStatus: ai.isConfigured() ? 'pending' : 'not_configured', status: 'queued', queuedAt: new Date(),
+    config: mergedConfig, authorization: { confirmed: true, confirmedBy: req.userId, confirmedAt: new Date() },
+    executionTimeout: Math.max(full.executionTimeout || 0, estimated), aiStatus: ai.isConfigured() ? 'pending' : 'not_configured', status: 'queued', queuedAt: new Date(),
   });
 };
 
@@ -412,7 +423,10 @@ exports.rerunJob = async (req, res) => {
   const prev = await loadJob(req);
   const onlyFailed = req.body?.onlyFailed === true;
   if (prev.jobType === 'website_url') {
-    let config = { mode: 'crawl', caseIds: [], onlyUrls: [] };
+    let config = {
+      mode: 'crawl', caseIds: [], onlyUrls: [],
+      ...(prev.config?.mode !== 'crawl' && !(prev.config?.aiPageLimit > 0) && (prev.config?.scope || []).includes('ai_scenarios') ? { aiPageLimit: 5 } : {}),
+    };
     if (onlyFailed) {
       const failed = await TestingCheck.find({ job: prev._id, status: { $in: ['failed', 'warning'] } }).select('url testCase checkType').lean();
       const caseIds = [...new Set(failed.filter((c) => c.testCase).map((c) => String(c.testCase)))];
@@ -498,6 +512,8 @@ exports.createBugReports = async (req, res) => {
   await Promise.all(toCreate.map((b, i) => (issues[i] ? TestingCheck.updateOne({ _id: b._sourceCheck._id }, { $set: { linkedIssue: issues[i]._id } }) : null)));
   await TestingJob.updateOne({ _id: job._id }, { $push: { detectedBugs: { $each: issues.map((i) => i._id) } }, $inc: { potentialBugCount: issues.length } });
   emitToOrg(req.orgId, 'lab:bugs:created', { jobId: String(job._id), count: issues.length });
+  // AI Fix Assistant: queue a developer-ready fix prompt per bug (background; never blocks or changes bug status)
+  require('../services/lab/bugFixPromptService').autoGenerateForIssues(req.orgId, issues, req.userId);
   require('../services/integrations/slackService').notifyEvent(req.orgId, 'lab_bugs_created', {
     count: issues.length, label: job.testingProjectName || job.websiteName || job.targetUrl || job.projectDisplayName || 'Testing Lab run',
     url: `${(process.env.CLIENT_URL || 'http://localhost:5173').replace(/\/$/, '')}/lab/jobs/${job._id}`,
@@ -685,7 +701,7 @@ exports.getStats = async (req, res) => {
       $group: { _id: { $dateToString: { format: '%Y-%m-%d', date: '$createdAt' } }, runs: { $sum: 1 }, passed: { $sum: '$passedTests' }, failed: { $sum: '$failedTests' }, blocked: { $sum: '$blockedTests' }, passRate: { $avg: '$passRate' } },
     }, { $sort: { _id: 1 } }]),
     TestingJob.aggregate([{ $match: { ...filter, jobType: 'website_url', status: { $in: ['completed', 'cancelled', 'timeout'] }, 'coverage.elementsDiscovered': { $gt: 0 } } },
-      { $group: { _id: null, discovered: { $sum: '$coverage.elementsDiscovered' }, tested: { $sum: '$coverage.elementsTested' } } }]),
+    { $group: { _id: null, discovered: { $sum: '$coverage.elementsDiscovered' }, tested: { $sum: '$coverage.elementsTested' } } }]),
     TestingJob.distinct('project', filter),
     isDockerAvailable(),
     TestingJob.find(filter).sort({ createdAt: -1 }).limit(10).select('-executionLog -errorLog').populate('project', 'name key').populate('createdBy', 'firstName lastName').lean(),

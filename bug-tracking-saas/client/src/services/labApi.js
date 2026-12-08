@@ -1,7 +1,7 @@
 import api from './api'
 
 // ── Capabilities & overview ──────────────────────────────────────────────────
-export const getCapabilities = (refresh = false) => api.get('/lab/capabilities', { params: refresh ? { refresh: 1 } : {} })
+export const getCapabilities = (refresh = false) => api.get('/lab/capabilities', { params: refresh === true ? { refresh: 1 } : {} })
 export const checkTools = () => api.post('/lab/tools/check')
 export const getLabStats = (params) => api.get('/lab/stats', { params })
 
@@ -85,5 +85,11 @@ export const listTestPlans = (project) => api.get('/testing/plans', { params: { 
 
 // ── Allure report ────────────────────────────────────────────────────────────
 export const getAllureMeta = (jobId) => api.get(`/lab/jobs/${jobId}/allure`, { params: { meta: 1 } })
-export const generateAllure = (jobId, force = false) => api.post(`/lab/jobs/${jobId}/allure`, null, { params: force ? { force: 1 } : {}, timeout: 240000 })
+export const generateAllure = (jobId, force = false) => api.post(`/lab/jobs/${jobId}/allure`, {}, { params: force ? { force: 1 } : {}, timeout: 240000 })
 export const fetchAllureHtml = (jobId) => api.get(`/lab/jobs/${jobId}/allure`, { responseType: 'blob', timeout: 120000 })
+
+// ── AI Fix Assistant (per bug) ───────────────────────────────────────────────
+export const getFixPrompt = (issueId) => api.get(`/issues/${issueId}/fix-prompt`)
+export const generateFixPrompt = (issueId) => api.post(`/issues/${issueId}/fix-prompt`)
+/** editedPrompt: string to save the developer's edit, null to revert to the generated prompt. */
+export const updateFixPrompt = (issueId, editedPrompt, version) => api.patch(`/issues/${issueId}/fix-prompt`, { editedPrompt, ...(version != null ? { version } : {}) })

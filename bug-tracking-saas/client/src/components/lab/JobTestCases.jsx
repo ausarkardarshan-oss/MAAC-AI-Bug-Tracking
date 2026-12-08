@@ -45,7 +45,7 @@ function EditCase({ tc, onClose, onSaved }) {
   )
 }
 
-export default function JobTestCases({ jobId, canRun, canReview }) {
+export default function JobTestCases({ jobId, job, canRun, canReview }) {
   const qc = useQueryClient()
   const navigate = useNavigate()
   const { data, isLoading } = useQuery({ queryKey: ['lab-cases', jobId], queryFn: () => getJobTestCases(jobId) })
@@ -71,7 +71,17 @@ export default function JobTestCases({ jobId, canRun, canReview }) {
 
   if (isLoading) return <div className="skeleton h-48 rounded-2xl" />
   if (!cases.length) {
-    return <EmptyState compact icon={ClipboardCheck} title="No generated test cases" description="AI test cases are created when 'AI test scenarios' is in scope and GEMINI_API_KEY is configured. Rule-based checks are listed under Findings." />
+    let reason = "AI test cases are created when 'AI test scenarios' is in scope and GEMINI_API_KEY is configured. Rule-based checks are listed under Findings."
+    if (job?.config?.aiPageLimit === 0 || job?.config?.mode === 'rerun') {
+      reason = "This run had Pages sent to Gemini = 0 (for example, a rerun of failed checks), so new AI scenarios were not generated. Click 'Run again' or start a new website test."
+    } else if (['timeout', 'cancelled'].includes(job?.status)) {
+      reason = `The run stopped (${job.status}) after ${Math.round((job.executionTimeout || 0) / 60)} min before AI scenario generation completed. Click 'Run again' or increase Max execution time.`
+    } else if (job?.aiStatus === 'not_configured') {
+      reason = 'GEMINI_API_KEY is not configured on the server. Rule-based checks are listed under Findings.'
+    } else if (job?.aiMessage) {
+      reason = job.aiMessage
+    }
+    return <EmptyState compact icon={ClipboardCheck} title="No generated test cases" description={reason} />
   }
   return (
     <Card title={`Generated test cases (${cases.length})`} icon={ClipboardCheck} bodyClass="p-0"

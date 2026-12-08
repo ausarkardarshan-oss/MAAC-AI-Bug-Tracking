@@ -41,6 +41,14 @@ const aiLimiter = rateLimit({
   message: { error: { code: 'RATE_LIMITED', message: 'AI request limit reached. Please try again later.' } },
 });
 
+/** Manual generate/regenerate of AI bug fix prompts (auto-generation for Lab bugs is not counted). */
+const fixPromptLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: parseInt(process.env.LAB_FIX_PROMPT_RATE_LIMIT, 10) || (process.env.NODE_ENV === 'test' ? 1000 : 60),
+  keyGenerator: keyByUser,
+  message: { error: { code: 'RATE_LIMITED', message: 'Fix prompt generation limit reached. Please try again later.' } },
+});
+
 const emailLimiter = rateLimit({
   windowMs: 60 * 60 * 1000,
   max: process.env.NODE_ENV === 'test' ? 1000 : 20,
@@ -48,4 +56,4 @@ const emailLimiter = rateLimit({
   message: { error: { code: 'RATE_LIMITED', message: 'Too many report emails. Please try again later.' } },
 });
 
-module.exports = { requireLab, can, LAB_PERMS, jobStartLimiter, aiLimiter, emailLimiter };
+module.exports = { requireLab, can, LAB_PERMS, jobStartLimiter, aiLimiter, emailLimiter, fixPromptLimiter };

@@ -98,7 +98,23 @@ export default function LabUrlTestPage() {
 
   const host = useMemo(() => { try { return new URL(form.targetUrl).hostname } catch { return '' } }, [form.targetUrl])
   const needsLoadAuth = form.tools.some((t) => ['k6', 'zap_baseline'].includes(t))
-  const estimate = Math.min(3600, 120 + Number(form.maxPages || 1) * 75)
+  // Same formula as server/services/lab/timeEstimate.js (the server applies it when no limit is entered)
+  const estimate = useMemo(() => {
+    const s = new Set(form.scope.length ? form.scope : ['page', 'elements', 'forms', 'responsive', 'accessibility', 'security_headers', 'ai_scenarios'])
+    const pages = Math.max(1, Number(form.maxPages) || 1)
+    let perPage = 30
+    if (s.has('elements')) perPage += Number(form.maxElementTestsPerPage) || 0
+    if (s.has('forms')) perPage += 15
+    if (s.has('responsive')) perPage += 10 * Math.max(1, form.viewports.length)
+    if (s.has('accessibility')) perPage += 10
+    const aiPages = s.has('ai_scenarios') && caps?.ai?.configured !== false ? Math.min(pages, Math.max(0, Number(form.aiPageLimit) || 0)) : 0
+    let tools = 0
+    if (form.tools.includes('k6')) tools += (Number(form.durationSec) || 20) + 60
+    if (form.tools.includes('zap_baseline')) tools += 330
+    if (form.tools.includes('newman')) tools += 120
+    return Math.min(3600, Math.max(180, 120 + pages * perPage + aiPages * 120 + tools))
+  }, [form.scope, form.maxPages, form.maxElementTestsPerPage, form.viewports, form.aiPageLimit, form.tools, form.durationSec, caps])
+  const limitTooLow = Number(form.executionTimeout) > 0 && Number(form.executionTimeout) * 60 < estimate
 
   const validate = () => {
     const e = {}
@@ -388,8 +404,13 @@ export default function LabUrlTestPage() {
               <Field label="Extra routes (SPA)" hint="One per line, e.g. /dashboard — for routes not linked with <a href>">
                 <textarea rows={3} className="form-input font-mono text-xs" value={form.routes} onChange={(e) => set('routes', e.target.value)} placeholder={'/dashboard\n/settings'} />
               </Field>
-              <Field label="Max execution time (minutes)" hint={`Default ≈ ${Math.round(estimate / 60)} min for ${form.maxPages} page(s)`}>
-                <input type="number" min={1} max={60} className="form-input" value={form.executionTimeout} onChange={(e) => set('executionTimeout', e.target.value)} placeholder={String(Math.round(estimate / 60))} />
+              <Field label="Max execution time (minutes)" hint={`Leave empty for the default ≈ ${Math.ceil(estimate / 60)} min, based on pages, scope, viewports, AI pages and tools selected`}>
+                <input type="number" min={1} max={60} className="form-input" value={form.executionTimeout} onChange={(e) => set('executionTimeout', e.target.value)} placeholder={String(Math.ceil(estimate / 60))} />
+                {limitTooLow && (
+                  <p className="mt-1 text-xs text-amber-600 dark:text-amber-400">
+                    Below the ≈ {Math.ceil(estimate / 60)} min this configuration usually needs. The run may stop early and later steps (AI scenarios, k6, ZAP) may not run.
+                  </p>
+                )}
               </Field>
             </div>
           </Card>
